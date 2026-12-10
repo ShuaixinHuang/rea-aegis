@@ -82,19 +82,26 @@ def source_map(data: bytes) -> dict | None:
     return None
 
 
-def embedded_source(value: dict) -> bool:
+def source_map_contents(value: dict) -> tuple[bool, bool]:
+    embedded = external = False
     pending = [value]
     while pending:
         item = pending.pop()
         content = item.get("sourcesContent")
         if isinstance(content, list) and any(isinstance(s, str) and s for s in content):
-            return True
-        for section in (
-            item.get("sections", []) if isinstance(item.get("sections"), list) else []
-        ):
-            if isinstance(section, dict) and isinstance(section.get("map"), dict):
-                pending.append(section["map"])
-    return False
+            embedded = True
+        sections = item.get("sections")
+        if not isinstance(sections, list):
+            continue
+        for section in sections:
+            if not isinstance(section, dict):
+                continue
+            if "url" in section:
+                external = True
+            nested = section.get("map")
+            if isinstance(nested, dict):
+                pending.append(nested)
+    return embedded, external
 
 
 def inspect(member: Member) -> list[dict]:
@@ -127,8 +134,14 @@ def inspect(member: Member) -> list[dict]:
         parsed = source_map(member.data)
         if parsed is not None:
             add("source-map")
-            if embedded_source(parsed):
+            embedded, external = source_map_contents(parsed)
+            if embedded:
                 add("embedded-source")
+            if external:
+                add(
+                    "unexamined",
+                    "Indexed source map references unread external sections.",
+                )
         else:
             add(
                 "unexamined",
@@ -160,8 +173,15 @@ def inspect(member: Member) -> list[dict]:
                 )
             else:
                 add_inline("source-map", at, "Inline v3 source map is attached.")
-                if embedded_source(parsed):
+                embedded, external = source_map_contents(parsed)
+                if embedded:
                     add_inline("embedded-source", at)
+                if external:
+                    add_inline(
+                        "unexamined",
+                        at,
+                        "Indexed source map references unread external sections.",
+                    )
     if name == ".env" or (
         name.startswith(".env.")
         and not name.endswith((".example", ".sample", ".template"))
