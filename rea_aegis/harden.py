@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 from pathlib import Path, PurePosixPath
@@ -20,6 +21,7 @@ from .artifacts import (
 from .audit import source_map
 
 RECEIPT = ".rea-aegis.json"
+SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def canonical(value: object) -> bytes:
@@ -199,8 +201,13 @@ def verify(root: Path, expected_receipt: str | None = None) -> dict:
     if len(data) > 4 * 1024 * 1024:
         raise ArtifactError("Receipt exceeds 4 MiB")
     digest = hashlib.sha256(data).hexdigest()
-    if expected_receipt is not None and digest != expected_receipt:
-        raise ArtifactError("Receipt does not match the externally pinned SHA-256")
+    if expected_receipt is not None:
+        if not isinstance(expected_receipt, str) or not SHA256.fullmatch(
+            expected_receipt
+        ):
+            raise ArtifactError("Expected a 64-character hexadecimal receipt SHA-256")
+        if digest != expected_receipt.lower():
+            raise ArtifactError("Receipt does not match the externally pinned SHA-256")
     receipt = parse_json(data)
     if (
         not isinstance(receipt, dict)
@@ -218,13 +225,18 @@ def verify(root: Path, expected_receipt: str | None = None) -> dict:
             or type(row.get("bytes")) is not int
             or row["bytes"] < 0
             or not isinstance(row.get("sha256"), str)
+            or not SHA256.fullmatch(row["sha256"])
             or type(row.get("executable")) is not bool
         ):
             raise ArtifactError("Invalid file receipt")
         name = safe_relative(row["path"])
         if name == RECEIPT or name in expected:
             raise ArtifactError("Duplicate or reserved receipt file path")
-        expected[name] = {key: row[key] for key in ("sha256", "bytes", "executable")}
+        expected[name] = {
+            "sha256": row["sha256"].lower(),
+            "bytes": row["bytes"],
+            "executable": row["executable"],
+        }
     directories = receipt["directories"]
     if any(not isinstance(name, str) for name in directories) or len(
         set(directories)
