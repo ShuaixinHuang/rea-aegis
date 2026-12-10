@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 from pathlib import Path
 
@@ -97,6 +98,23 @@ class CliTests(unittest.TestCase):
         before, after = run(source), run(output)
         self.assertEqual(before, after)
         self.assertEqual(json.loads(after), {"total": 13.5})
+
+    def test_cli_can_lower_archive_and_entry_limits(self):
+        archive = self.root / "release.zip"
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("a.txt", "a")
+            zipped.writestr("b.txt", "b")
+        for flag, report_key in (
+            ("--max-entries", "files"),
+            ("--max-archive-bytes", "archive_bytes"),
+            ("--max-header-bytes", "header_bytes"),
+        ):
+            result = self.cli("audit", archive, "--format", "json", flag, "1")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["limits"][report_key], 1)
+            self.assertEqual(report["coverage"], "partial")
+        self.assertEqual(self.cli("audit", archive, "--max-entries", "2").returncode, 0)
 
     def test_incomplete_is_distinct_from_no_high_findings(self):
         path = self.root / "file"
