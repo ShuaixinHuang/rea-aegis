@@ -94,6 +94,31 @@ class AuditTests(unittest.TestCase):
         ]
         self.assertEqual([r["path"] for r in rows], [".env"])
 
+    def test_zip_based_release_packages_use_the_bounded_zip_reader(self):
+        for suffix in (".whl", ".jar", ".apk", ".aab", ".vsix", ".nupkg"):
+            with self.subTest(suffix=suffix):
+                package = self.root / ("release" + suffix)
+                with zipfile.ZipFile(
+                    package, "w", compression=zipfile.ZIP_DEFLATED
+                ) as archive:
+                    archive.writestr("bundle.js.map", source_map())
+                report = audit(package)
+                self.assertEqual(report["coverage"], "complete")
+                self.assertEqual(exit_status(report, "high"), 1)
+                rows = [
+                    row
+                    for row in report["findings"]
+                    if row["rule"] == "embedded-source"
+                ]
+                self.assertEqual(
+                    [row["path"] for row in rows], ["zip[0]/bundle.js.map"]
+                )
+        report = audit(self.root)
+        self.assertEqual(report["coverage"], "partial")
+        self.assertTrue(
+            all(row["rule"] == "nested-archive" for row in report["findings"])
+        )
+
     def test_duplicate_zip_names_keep_both_occurrences(self):
         path = self.root / "app.zip"
         with warnings.catch_warnings():

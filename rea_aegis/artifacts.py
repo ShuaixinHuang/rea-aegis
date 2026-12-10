@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 
+ZIP_SUFFIXES = (".zip", ".whl", ".jar", ".apk", ".aab", ".vsix", ".nupkg")
+
+
 class ArtifactError(ValueError):
     pass
 
@@ -272,7 +275,7 @@ def asar_members(path: Path, limits: Limits) -> Iterator[Member]:
 def members(path: Path, limits: Limits) -> Iterator[Member]:
     if path.is_dir() and not path.is_symlink():
         yield from directory_members(path, limits)
-    elif path.suffix.lower() == ".zip":
+    elif path.suffix.lower() in ZIP_SUFFIXES:
         yield from zip_members(path, limits)
     elif path.suffix.lower() == ".asar":
         yield from asar_members(path, limits)
