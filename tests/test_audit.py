@@ -69,6 +69,38 @@ class AuditTests(unittest.TestCase):
         path.write_bytes(b"//# sourceMappingURL=data:application/json;base64,invalid")
         self.assertEqual(exit_status(audit(path), "high"), 2)
 
+    def test_indexed_source_maps_keep_external_sections_incomplete(self):
+        indexed = json.dumps(
+            {
+                "version": 3,
+                "sections": [
+                    {
+                        "offset": {"line": 0, "column": 0},
+                        "map": json.loads(source_map()),
+                    },
+                    {"offset": {"line": 1, "column": 0}, "url": "external.map"},
+                ],
+            }
+        ).encode()
+        for name, data in (
+            ("bundle.js.map", indexed),
+            (
+                "bundle.js",
+                b"//# sourceMappingURL=data:application/json;base64,"
+                + base64.b64encode(indexed),
+            ),
+        ):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.write_bytes(data)
+                report = audit(path)
+                self.assertEqual(exit_status(report, "high"), 2)
+                findings = {row["rule"]: row for row in report["findings"]}
+                self.assertIn("embedded-source", findings)
+                self.assertIn(
+                    "unread external sections", findings["unexamined"]["message"]
+                )
+
     def test_sensitive_matches_never_enter_json_or_sarif(self):
         secret = "ghp_" + "a" * 36
         (self.root / "config").write_text(secret + "\n-----BEGIN PRIVATE KEY-----\n")
