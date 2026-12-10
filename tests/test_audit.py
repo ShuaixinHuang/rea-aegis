@@ -171,6 +171,16 @@ class AuditTests(unittest.TestCase):
         )
         self.assertEqual(report["coverage"], "partial")
 
+    def test_zip_explicit_folders_are_reflected_in_inventory_totals(self):
+        path = self.root / "folders.zip"
+        with zipfile.ZipFile(path, "w") as zipped:
+            zipped.mkdir("folder")
+            zipped.writestr("folder/main.txt", "a")
+        report = audit(path, replace(Limits(), files=2))
+        self.assertEqual(report["coverage"], "complete")
+        self.assertEqual(report["members"], 2)
+        self.assertEqual(report["examined_bytes"], 1)
+
     def test_zip_directory_is_admitted_before_library_expansion(self):
         path = self.root / "many.zip"
         with zipfile.ZipFile(path, "w") as z:

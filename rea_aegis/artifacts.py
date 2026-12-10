@@ -168,13 +168,13 @@ def zip_members(path: Path, limits: Limits) -> Iterator[Member]:
             if len(members) != count:
                 raise ArtifactError("ZIP directory count disagrees with end record")
             for index, item in enumerate(members):
-                if item.is_dir():
-                    continue
                 # Ordinals preserve duplicate names instead of overwriting evidence.
                 label = f"zip[{index}]/{item.filename}"
                 mode = item.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     yield Member(label, item.file_size, b"", "symlink")
+                elif item.is_dir() and item.file_size == 0:
+                    yield Member(label, 0, b"", "directory")
                 elif item.flag_bits & 1:
                     yield Member(label, item.file_size, b"", "encrypted")
                 else:
