@@ -37,6 +37,13 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--fail-on", choices=list(SEVERITY), default="high")
     scan.add_argument("--max-file-bytes", type=positive, default=Limits().file_bytes)
     scan.add_argument("--max-total-bytes", type=positive, default=Limits().total_bytes)
+    scan.add_argument("--max-entries", type=positive, default=Limits().files)
+    scan.add_argument(
+        "--max-archive-bytes", type=positive, default=Limits().archive_bytes
+    )
+    scan.add_argument(
+        "--max-header-bytes", type=positive, default=Limits().header_bytes
+    )
     protect = commands.add_parser(
         "harden", help="Create a new, disjoint directory; never modify the input"
     )
@@ -118,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
                 Limits(),
                 file_bytes=args.max_file_bytes,
                 total_bytes=args.max_total_bytes,
+                files=args.max_entries,
+                archive_bytes=args.max_archive_bytes,
+                header_bytes=args.max_header_bytes,
             )
             report = audit(args.artifact, limits)
             if args.format == "text":
