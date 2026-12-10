@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import struct
@@ -7,6 +8,7 @@ import warnings
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import quote_from_bytes
 
 from rea_aegis.artifacts import Limits
 from rea_aegis.audit import audit, exit_status, sarif
@@ -48,6 +50,24 @@ class AuditTests(unittest.TestCase):
             {"source-map", "embedded-source", "source-map-reference"},
         )
         self.assertEqual(exit_status(report, "high"), 1)
+
+    def test_inline_source_maps_report_embedded_sources_without_copying_them(self):
+        path = self.root / "bundle.js"
+        for inline in (
+            b"data:application/json;charset=utf-8;base64,"
+            + base64.b64encode(source_map()),
+            b"data:application/json,"
+            + quote_from_bytes(source_map(), safe="").encode(),
+        ):
+            path.write_bytes(b"console.log(42);\n//# sourceMappingURL=" + inline)
+            report = audit(path)
+            self.assertEqual(exit_status(report, "high"), 1)
+            self.assertNotIn("algorithm", json.dumps(report))
+            self.assertTrue(
+                any(row["rule"] == "embedded-source" for row in report["findings"])
+            )
+        path.write_bytes(b"//# sourceMappingURL=data:application/json;base64,invalid")
+        self.assertEqual(exit_status(audit(path), "high"), 2)
 
     def test_sensitive_matches_never_enter_json_or_sarif(self):
         secret = "ghp_" + "a" * 36
