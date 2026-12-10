@@ -237,19 +237,22 @@ def asar_members(path: Path, limits: Limits) -> Iterator[Member]:
                 raise ArtifactError(
                     "ASAR entry has conflicting directory/file identities"
                 )
-            count += 1
-            if count > limits.files:
-                raise ArtifactError("ASAR entry limit exceeded")
+            if name:
+                count += 1
             if "files" in node:
                 children = node["files"]
                 if not isinstance(children, dict):
                     raise ArtifactError("ASAR directory is invalid")
-                for child, entry in reversed(list(children.items())):
+                if len(children) > limits.files - count - len(pending):
+                    raise ArtifactError("ASAR entry limit exceeded")
+                for child in reversed(children):
                     if child in ("", ".", "..") or "/" in child or "\\" in child:
                         raise ArtifactError(
                             "ASAR member name is not one path component"
                         )
-                    pending.append((f"{name}/{child}".lstrip("/"), entry))
+                    pending.append((f"{name}/{child}".lstrip("/"), children[child]))
+                if name:
+                    yield Member(name, 0, b"", "directory")
             elif "link" in node or node.get("unpacked") is True:
                 yield Member(name, 0, b"", "symlink" if "link" in node else "external")
             else:
