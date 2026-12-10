@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from . import __version__
-from .artifacts import Limits, Member, members, parse_json
+from .artifacts import ZIP_SUFFIXES, Limits, Member, members, parse_json
 
 SEVERITY = {"note": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 RULES = {
@@ -138,7 +138,7 @@ def inspect(member: Member) -> list[dict]:
         part.lower().endswith(".dsym") for part in PurePosixPath(member.path).parts
     ):
         add("debug-sidecar")
-    if name.endswith((".zip", ".asar", ".tar", ".gz", ".7z", ".apk", ".whl")):
+    if name.endswith(ZIP_SUFFIXES + (".asar", ".tar", ".gz", ".7z")):
         add("nested-archive")
     return findings
 
