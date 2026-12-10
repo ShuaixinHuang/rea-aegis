@@ -251,6 +251,15 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(report["examined_bytes"], 0)
         self.assertEqual(report["coverage"], "partial")
 
+    def test_sarif_keeps_byte_positions_of_sensitive_findings(self):
+        path = self.root / "fixture.txt"
+        path.write_bytes(b"prefix\n-----BEGIN PRIVATE KEY-----\n")
+        location = sarif(audit(path))["runs"][0]["results"][0]["locations"][0][
+            "physicalLocation"
+        ]
+        self.assertEqual(location["region"], {"byteOffset": 7, "byteLength": 1})
+        self.assertNotIn("BEGIN PRIVATE KEY", json.dumps(location))
+
     def test_sarif_escapes_artifact_names(self):
         (self.root / "a #.ts").write_text("const n = 1;")
         report = sarif(audit(self.root))
