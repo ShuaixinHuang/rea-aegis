@@ -92,6 +92,21 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(report["coverage"], "partial")
             self.assertNotIn("source-map", [row["rule"] for row in report["findings"]])
 
+    def test_sarif_carries_the_same_inventory_and_severity_summary_as_json(self):
+        (self.root / ".env").write_text("HOST=localhost")
+        (self.root / "more.txt").write_text("other")
+        report = audit(self.root, replace(Limits(), total_bytes=15))
+        props = sarif(report)["runs"][0]["properties"]
+        self.assertEqual(report["coverage"], "partial")
+        self.assertEqual(
+            props["severityCounts"],
+            {"note": 1, "low": 0, "medium": 0, "high": 1, "critical": 0},
+        )
+        self.assertEqual(props["limits"], report["limits"])
+        self.assertEqual(props["members"], 2)
+        self.assertEqual(props["examinedBytes"], 15)
+        self.assertGreater(props["declaredBytes"], props["examinedBytes"])
+
     def test_partial_scan_cannot_pass_ci_even_without_findings(self):
         (self.root / "large").write_bytes(b"a" * 100)
         report = audit(self.root, replace(Limits(), file_bytes=3))

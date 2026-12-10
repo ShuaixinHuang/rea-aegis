@@ -201,6 +201,9 @@ def audit(path: Path, limits: Limits = Limits()) -> dict:
     partial = bool(errors) or any(
         row["rule"] in ("unexamined", "nested-archive") for row in findings
     )
+    severity_counts = dict.fromkeys(SEVERITY, 0)
+    for row in findings:
+        severity_counts[row["severity"]] += 1
     return {
         "schema_version": 1,
         "tool": {"name": "rea-aegis", "version": __version__},
@@ -210,6 +213,7 @@ def audit(path: Path, limits: Limits = Limits()) -> dict:
         "declared_bytes": size,
         "examined_bytes": examined,
         "limits": asdict(limits),
+        "severity_counts": severity_counts,
         "findings": findings,
         "errors": errors,
     }
@@ -257,7 +261,15 @@ def sarif(report: dict) -> dict:
                         ],
                     }
                 ],
-                "properties": {"coverage": report["coverage"]},
+                "properties": {
+                    "coverage": report["coverage"],
+                    "artifact": report["artifact"],
+                    "members": report["members"],
+                    "declaredBytes": report["declared_bytes"],
+                    "examinedBytes": report["examined_bytes"],
+                    "limits": report["limits"],
+                    "severityCounts": report["severity_counts"],
+                },
                 "results": [
                     {
                         "ruleId": row["rule"],
