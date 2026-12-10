@@ -244,6 +244,29 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(report["coverage"], "partial")
         self.assertTrue(any(r["rule"] == "embedded-source" for r in report["findings"]))
 
+    def test_asar_entry_budget_checks_children_before_traversal(self):
+        path = self.root / "release.asar"
+        path.write_bytes(
+            asar(
+                {
+                    "files": {
+                        "one": {"offset": "0", "size": 0},
+                        "two": {"offset": "0", "size": 0},
+                    }
+                }
+            )
+        )
+        report = audit(path, replace(Limits(), files=1))
+        self.assertEqual(report["members"], 0)
+        self.assertEqual(report["errors"], ["ASAR entry limit exceeded"])
+        admitted = audit(path, replace(Limits(), files=2))
+        self.assertEqual(admitted["members"], 2)
+        self.assertEqual(admitted["coverage"], "complete")
+        path.write_bytes(
+            asar({"files": {"dir": {"files": {"a": {"offset": "0", "size": 0}}}}})
+        )
+        self.assertEqual(audit(path, replace(Limits(), files=2))["members"], 2)
+
     def test_asar_out_of_bounds_and_unsafe_name_are_rejected(self):
         path = self.root / "app.asar"
         for tree in [
