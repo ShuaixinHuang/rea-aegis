@@ -88,6 +88,15 @@ class HardenTests(unittest.TestCase):
         with self.assertRaises(ArtifactError):
             verify(self.output)
 
+    def test_verify_distinguishes_invalid_pins_and_accepts_uppercase_hex(self):
+        result = harden(self.source, self.output, remove_maps=True)
+        sha = result["receipt_sha256"]
+        self.assertTrue(verify(self.output, sha.upper())["receipt_pinned"])
+        with self.assertRaisesRegex(ValueError, "64-character hexadecimal"):
+            verify(self.output, "invalid")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            verify(self.output, "0" * 64)
+
     def test_receipt_is_not_its_own_trust_anchor(self):
         result = self.harden()
         value = json.loads((self.output / RECEIPT).read_bytes())
