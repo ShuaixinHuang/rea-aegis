@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "gateway-serve":
             if args.port > 65535:
                 raise ValueError("Port must be in 1..65535")
-            serve(args.key_file, args.handler, args.port)
+            serve(args.key_file, args.handler, args.port, diagnose_load_errors=True)
             return 0
         else:
             result = (

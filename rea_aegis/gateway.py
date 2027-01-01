@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from traceback import walk_tb
 from types import FunctionType, MethodType
 from urllib.parse import urlsplit
 
@@ -337,7 +338,9 @@ export async function evaluate(input, token = process.env.REA_AEGIS_TOKEN) {
 class HandlerLoadError(ArtifactError):
     """Keep private source lines and exception messages out of CLI diagnostics."""
 
-    def __init__(self, function_name: str, error: SyntaxError | ImportError):
+    def __init__(
+        self, function_name: str, error: Exception, *, origin: str | None = None
+    ):
         kind = type(error).__name__
         super().__init__(f"Cannot load handler {function_name!r} ({kind})")
         self.details: dict[str, str | int] = {"type": kind}
@@ -348,11 +351,19 @@ class HandlerLoadError(ArtifactError):
                 self.details["line"] = error.lineno
             if type(error.offset) is int and error.offset > 0:
                 self.details["column"] = error.offset
-        elif isinstance(error.name, str) and all(
-            part.isidentifier() for part in error.name.split(".")
-        ):
-            # Dynamic imports may put a path or other arbitrary text in name.
-            self.details["module"] = error.name
+        elif isinstance(error, ImportError):
+            if isinstance(error.name, str) and all(
+                part.isidentifier() for part in error.name.split(".")
+            ):
+                # Dynamic imports may put a path or other arbitrary text in name.
+                self.details["module"] = error.name
+        elif origin:
+            self.details["file"] = Path(origin).name
+            # Keep the innermost line in the selected file, even when a
+            # dependency raised the exception. Never format frames or locals.
+            for frame, line in walk_tb(error.__traceback__):
+                if frame.f_code.co_filename == origin and line is not None and line > 0:
+                    self.details["line"] = line
 
 
 def _check_handler(target, function_name: str) -> None:
@@ -410,21 +421,30 @@ def _check_handler(target, function_name: str) -> None:
 
 
 @contextmanager
-def _loaded_handler(path: str, function_name: str):
+def _loaded_handler(
+    path: str, function_name: str, *, diagnose_load_errors: bool = False
+):
     # Dataclasses and runtime type hints look up the defining module by name.
     # Give each server its own entry, including when their lifetimes overlap.
     name = f"rea_aegis_private_handler_{uuid.uuid4().hex}"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ArtifactError("Cannot load the selected handler")
+    origin = spec.origin
     module = importlib.util.module_from_spec(spec)
     try:
         sys.modules[name] = module
         try:
             spec.loader.exec_module(module)
             evaluate = getattr(module, function_name, None)
-        except (SyntaxError, ImportError) as error:
-            raise HandlerLoadError(function_name, error) from error
+        except Exception as error:
+            # Keep other initialization exceptions intact for Python callers
+            # unless they opt into the CLI's diagnostics.
+            if not diagnose_load_errors and not isinstance(
+                error, (SyntaxError, ImportError)
+            ):
+                raise
+            raise HandlerLoadError(function_name, error, origin=origin) from error
         if not callable(evaluate):
             raise ArtifactError(
                 f"Selected handler {function_name!r} is missing or not callable"
@@ -436,7 +456,9 @@ def _loaded_handler(path: str, function_name: str):
             del sys.modules[name]
 
 
-def serve(key_file: Path, handler: str, port: int):
+def serve(
+    key_file: Path, handler: str, port: int, *, diagnose_load_errors: bool = False
+):
     path, separator, function_name = handler.rpartition(":")
     if not separator or not path or not function_name.isidentifier():
         raise ArtifactError(
@@ -446,7 +468,9 @@ def serve(key_file: Path, handler: str, port: int):
         raise ArtifactError("Port must be in 1..65535")
     master = read_key(key_file)
     with (
-        _loaded_handler(path, function_name) as evaluate,
+        _loaded_handler(
+            path, function_name, diagnose_load_errors=diagnose_load_errors
+        ) as evaluate,
         GatewayServer(("127.0.0.1", port), master, evaluate) as server,
     ):
         try:

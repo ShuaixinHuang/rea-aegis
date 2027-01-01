@@ -300,6 +300,31 @@ def evaluate(value):
                 serve(key, f"{handler}:evaluate", 8765)
             self.assertNotIn(str(caught.exception), sys.modules)
 
+            with patch("rea_aegis.gateway.GatewayServer") as start:
+                with self.assertRaises(HandlerLoadError) as diagnostic:
+                    serve(key, f"{handler}:evaluate", 8765, diagnose_load_errors=True)
+                start.assert_not_called()
+            cause = diagnostic.exception.__cause__
+            self.assertIsInstance(cause, RuntimeError)
+            self.assertNotIn(str(cause), sys.modules)
+            self.assertNotIn(str(cause), str(diagnostic.exception))
+            self.assertEqual(
+                diagnostic.exception.details,
+                {"type": "RuntimeError", "file": "policy.py", "line": 1},
+            )
+
+    def test_handler_startup_diagnostics_leave_process_exit_intact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key, handler = root / "master.key", root / "policy.py"
+            keygen(key)
+            handler.write_text("raise SystemExit(__name__)\n", encoding="utf-8")
+            with patch("rea_aegis.gateway.GatewayServer") as start:
+                with self.assertRaises(SystemExit) as caught:
+                    serve(key, f"{handler}:evaluate", 8765, diagnose_load_errors=True)
+                start.assert_not_called()
+            self.assertNotIn(caught.exception.code, sys.modules)
+
     def test_handler_load_diagnostic_preserves_cause_and_cleans_up_before_bind(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -328,7 +353,7 @@ def evaluate(value):
                 server = start.return_value.__enter__.return_value
                 server.serve_forever.side_effect = ImportError("during service")
                 with self.assertRaisesRegex(ImportError, "during service"):
-                    serve(key, f"{handler}:evaluate", 8765)
+                    serve(key, f"{handler}:evaluate", 8765, diagnose_load_errors=True)
 
     def test_maximum_unicode_subject_round_trips_with_bounded_capability(self):
         key = secrets.token_bytes(32)
