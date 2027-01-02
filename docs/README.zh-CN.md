@@ -199,6 +199,8 @@ rea-aegis run-native ./protected/app.aegis --key-file ../operator/master.key -- 
 
 开发分支的 `gateway-serve` 在执行处理模块前将其注册到 `sys.modules`，服务结束时清理该注册。处理模块可以同时使用 `from __future__ import annotations` 和 `@dataclass`，也可以在请求处理中用 `typing.get_type_hints()` 解析模块内定义的类型。每次加载的模块名可能不同。如果 `--handler` 选定的函数不存在或不可调用，命令会在标准错误流输出包含该名称的 JSON，退出码为 2。
 
+修改处理文件后请重启网关。例如把 `qty * 10` 改为 `qty * 12`，文件大小和[缓存中的时间戳](https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode.TIMESTAMP)可能都不变。开发分支的网关每次启动时直接编译 `--handler` 指定的 `.py` 文件，不读写该文件的字节码缓存。处理文件导入的其他模块仍遵循 Python 的常规导入规则。
+
 网关同步调用 `evaluate(request)`，并将返回值序列化为 JSON。若选用了 `async def` 或包含 `yield` 的函数，网关拿到的是协程或生成器对象，请求会返回 HTTP 500。开发分支会在监听前根据可用的 [Python 代码标志](https://docs.python.org/3/library/inspect.html#code-objects-bit-flags)识别这些函数，在标准错误流的 JSON 中指出名称和类型，并返回退出码 2。请用同步函数返回最终结果。网关启动时不会试调用处理函数，如果同步函数在执行时返回了无法序列化的值，仍会在请求阶段报错。
 
 执行 `.py` 模块或查找函数时遇到普通 Python 异常，命令会在监听端口前以退出码 2 结束。标准错误流中的 JSON 用 `handler_error.type` 标明错误类型。根据 Python 提供的信息，语法错误可附带文件名、行号和列号（`file`、`line`、`column`），导入错误可附带符合 Python 标识符规则的模块名（`module`）。

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hmac
 import heapq
+import importlib.machinery
 import importlib.util
 import inspect
 import json
@@ -437,6 +438,15 @@ def _check_handler(target, function_name: str) -> None:
     )
 
 
+class _HandlerSourceLoader(importlib.machinery.SourceFileLoader):
+    """Compile the selected file on each start without reading or writing a .pyc."""
+
+    def get_code(self, fullname: str):
+        # Same-size edits can retain the timestamp stored in cached bytecode.
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
 @contextmanager
 def _loaded_handler(
     path: str, function_name: str, *, diagnose_load_errors: bool = False
@@ -448,6 +458,8 @@ def _loaded_handler(
     if spec is None or spec.loader is None:
         raise ArtifactError("Cannot load the selected handler")
     origin = spec.origin
+    if isinstance(spec.loader, importlib.machinery.SourceFileLoader):
+        spec.loader = _HandlerSourceLoader(name, origin)
     module = importlib.util.module_from_spec(spec)
     try:
         sys.modules[name] = module

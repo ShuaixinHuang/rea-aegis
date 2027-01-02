@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import py_compile
 import shutil
 import struct
 import subprocess
@@ -2193,6 +2194,33 @@ await assert.rejects(evaluate(1, "fixture"), error => error === failure);
                 self.assertIn(f"{name!r} {reason}", details["error"])
                 self.assertIn("one positional argument", details["error"])
                 self.assertNotIn("private", result.stderr)
+
+    def test_gateway_serve_reports_current_syntax_error_even_with_stale_bytecode(self):
+        key, handler = self.root / "master.key", self.root / "policy.py"
+        self.assertEqual(self.cli("keygen", key).returncode, 0)
+        # Neither version can start a listener. The old one has no evaluate().
+        original = b'def previous(value):\n    return ("private-value" + 1)\n'
+        handler.write_bytes(original)
+        stamp = handler.stat().st_mtime_ns
+        py_compile.compile(
+            str(handler),
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+        )
+        handler.write_bytes(
+            original.replace(b"previous", b"evaluate").replace(b"+ 1", b"+  ")
+        )
+        os.utime(handler, ns=(stamp, stamp))
+        result = self.cli(
+            "gateway-serve", "--key-file", key, "--handler", f"{handler}:evaluate"
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("private-value", result.stderr)
+        diagnostic = json.loads(result.stderr)["handler_error"]
+        self.assertEqual(diagnostic["type"], "SyntaxError")
+        self.assertEqual(diagnostic["file"], "policy.py")
+        self.assertEqual(diagnostic["line"], 2)
 
     def test_gateway_serve_reports_syntax_location_without_source(self):
         key, handler = self.root / "master.key", self.root / "policy.py"

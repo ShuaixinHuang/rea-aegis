@@ -70,6 +70,13 @@ resolve its module's types with `typing.get_type_hints()`. The module name is
 private and changes between loads. If the selected function is missing or
 non-callable, the CLI names it in a JSON error on stderr and exits with code 2.
 
+Restart the gateway after editing the handler. On the development branch,
+each start compiles the selected `.py` file directly. For example, changing
+`qty * 10` to `qty * 12` can leave both the file size and the
+[cached timestamp](https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode.TIMESTAMP)
+unchanged. The gateway neither reads nor writes that file's bytecode cache.
+Modules imported by the handler still use Python's normal import rules.
+
 The gateway calls `evaluate(request)` synchronously and serializes the return
 value as JSON. An `async def` or a function containing `yield` returns a
 coroutine or generator object, so requests can fail with HTTP 500. On the
