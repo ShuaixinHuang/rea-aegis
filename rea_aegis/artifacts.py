@@ -35,21 +35,24 @@ ZIP_SUFFIXES = (
     ".snupkg",
 )
 
-# Match zipfile's optional compression backends. BZ2 reports OSError.
-_ZIP_READ_ERRORS = (OSError, EOFError, RuntimeError, zipfile.BadZipFile)
+# Only recover from data errors inside an already opened member. BZ2 can
+# report OSError, which we cannot reliably distinguish from carrier I/O.
+_ZIP_DATA_ERRORS = (EOFError, zipfile.BadZipFile)
 with suppress(ImportError):
     import zlib
 
-    _ZIP_READ_ERRORS += (zlib.error,)
+    _ZIP_DATA_ERRORS += (zlib.error,)
 with suppress(ImportError):
     import lzma
 
-    _ZIP_READ_ERRORS += (lzma.LZMAError,)
+    _ZIP_DATA_ERRORS += (lzma.LZMAError,)
 if hasattr(zipfile, "ZIP_ZSTANDARD"):
     with suppress(ImportError):
         from compression.zstd import ZstdError
 
-        _ZIP_READ_ERRORS += (ZstdError,)
+        _ZIP_DATA_ERRORS += (ZstdError,)
+
+_ZIP_READ_ERRORS = (OSError, RuntimeError, *_ZIP_DATA_ERRORS)
 
 
 class ArtifactError(ValueError):
@@ -118,6 +121,8 @@ class Member:
     data: bytes
     kind: str = "file"
     open_error: str | None = None
+    read_error: str | None = None
+    reserved_bytes: int = 0
 
 
 def identity(info: os.stat_result) -> tuple:
@@ -333,9 +338,20 @@ def _read_zip_member(
             "unreadable",
             open_error=f"Cannot read {label!r} (compression method {item.compress_type}): {error}",
         )
-    # Read failures may have already consumed the budget. Stop as before.
     with source:
-        return Member(label, item.file_size, source.read(limit))
+        try:
+            return Member(label, item.file_size, source.read(limit))
+        except _ZIP_DATA_ERRORS as error:
+            # A failed read returns no trustworthy bytes. Charge the full
+            # bounded request before moving to the next independent stream.
+            return Member(
+                label,
+                item.file_size,
+                b"",
+                "unreadable",
+                read_error=f"Cannot read {label!r}: {error}",
+                reserved_bytes=limit,
+            )
 
 
 def zip_members(path: Path, limits: Limits) -> Iterator[Member]:
@@ -377,7 +393,7 @@ def zip_members(path: Path, limits: Limits) -> Iterator[Member]:
                         raise ArtifactError(
                             f"Cannot read {label!r}: {error}"
                         ) from error
-                    remaining -= len(member.data)
+                    remaining -= len(member.data) + member.reserved_bytes
                     yield member
     # zipfile can read these members, but zipimport rejects negative shifts.
     # Keep their findings and report partial coverage after the identity check.

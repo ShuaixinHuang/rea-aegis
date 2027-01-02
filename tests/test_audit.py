@@ -1152,8 +1152,63 @@ class AuditTests(unittest.TestCase):
         report = audit(path)
         self.assertIn("zip[0]/payload", report["errors"][0])
         self.assertEqual(report["coverage"], "partial")
+        self.assertEqual(report["members"], 2)
+        self.assertEqual(report["declared_bytes"], 13)
+        self.assertEqual(report["examined_bytes"], 5)
+        damaged, later = report["findings"]
+        self.assertEqual(damaged["rule"], "unexamined")
+        self.assertEqual(damaged["examined_bytes"], 0)
+        self.assertEqual(damaged["reserved_bytes"], 8)
+        self.assertEqual(later["path"], "zip[1]/.env")
+        self.assertEqual(later["rule"], "environment-file")
+
+    def test_failed_zip_reads_charge_only_the_bounded_request(self):
+        path = self.root / "limited.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("first", b"ab")
+            z.writestr("broken", b"12345678")
+            z.writestr("also-broken", b"xyz")
+            z.writestr("last", b"abcdef")
+        original = zipfile.ZipExtFile.read
+        requests = []
+
+        def read(stream, size):
+            requests.append(size)
+            if stream.name.endswith("broken"):
+                raise zipfile.BadZipFile("CRC mismatch")
+            return original(stream, size)
+
+        for total, requested in ((12, [2, 5, 3, 2]), (9, [2, 5, 2, 0])):
+            with (
+                self.subTest(total=total),
+                patch.object(zipfile.ZipExtFile, "read", read),
+            ):
+                requests.clear()
+                report = audit(path, Limits(file_bytes=5, total_bytes=total))
+                self.assertEqual(requests, requested)
+                self.assertEqual(report["members"], 4)
+                self.assertEqual(report["examined_bytes"], 2 + requested[-1])
+                self.assertEqual(len(report["errors"]), 2)
+                first, second, last = report["findings"]
+                self.assertEqual(first["reserved_bytes"], 5)
+                self.assertEqual(second["reserved_bytes"], requested[2])
+                self.assertEqual(last["limited_by"], ["total_bytes"])
+                self.assertEqual(last["examined_bytes"], requested[-1])
+
+    def test_archive_io_and_local_header_errors_still_stop_the_scan(self):
+        path = self.root / "broken.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("payload", b"data")
+            z.writestr(".env", b"later")
+        with patch.object(zipfile.ZipExtFile, "read", side_effect=OSError("I/O error")):
+            report = audit(path)
+            self.assertEqual(report["members"], 0)
+            self.assertIn("I/O error", report["errors"][0])
+        path.write_bytes(b"oops" + path.read_bytes()[4:])
+        report = audit(path)
         self.assertEqual(report["members"], 0)
-        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["coverage"], "partial")
+        self.assertTrue(report["errors"])
 
     def test_zip_symlink_is_not_read(self):
         path = self.root / "link.zip"

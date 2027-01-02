@@ -289,7 +289,11 @@ def _inline_maps(data: bytes, utf16: str) -> Iterator[tuple[int, bytes]]:
 
 
 def inspect(
-    member: Member, *, limits: Limits | None = None, examined_before: int = 0
+    member: Member,
+    *,
+    limits: Limits | None = None,
+    examined_before: int = 0,
+    reserved_before: int = 0,
 ) -> list[dict]:
     findings = []
 
@@ -316,13 +320,22 @@ def inspect(
                 f"External ASAR file was not read (declared size {member.size} B).",
             )
         elif member.kind == "unreadable":
-            row = add("unexamined", "ZIP member could not be opened.")
+            if member.read_error is None:
+                row = add("unexamined", "ZIP member could not be opened.")
+            else:
+                row = add(
+                    "unexamined",
+                    f"ZIP member read failed. Reserved {member.reserved_bytes} bytes "
+                    "from the total budget.",
+                )
+                row["reserved_bytes"] = member.reserved_bytes
             row.update(examined_bytes=0, declared_bytes=member.size)
         else:
             add("unexamined", f"{member.kind} member was not followed or read.")
         if member.kind in ("external", "encrypted", "unreadable"):
+            action = "examined" if member.read_error is not None else "read"
             for rule in filename_rules(path):
-                add(rule, f"{FILENAME_DESCRIPTIONS[rule]} Contents were not read.")
+                add(rule, f"{FILENAME_DESCRIPTIONS[rule]} Contents were not {action}.")
         return findings
     read = len(member.data)
     if read != member.size:
@@ -332,7 +345,7 @@ def inspect(
         if limits is not None and read < member.size:
             if read == limits.file_bytes:
                 limited_by.append("file_bytes")
-            if examined_before + read == limits.total_bytes:
+            if examined_before + reserved_before + read == limits.total_bytes:
                 limited_by.append("total_bytes")
         if limited_by:
             options = ("--max-" + key.replace("_", "-") for key in limited_by)
@@ -481,16 +494,23 @@ def audit(path: Path, limits: Limits = Limits()) -> dict:
     findings, errors = [], []
     exceeded = {}
     entry_limit = None
-    count = size = examined = 0
+    count = size = examined = reserved = 0
     try:
         for member in members(path, limits):
             count += 1
             size += member.size
-            if member.open_error is not None:
-                errors.append(member.open_error)
-            before = examined
+            if member_error := member.open_error or member.read_error:
+                errors.append(member_error)
+            findings.extend(
+                inspect(
+                    member,
+                    limits=limits,
+                    examined_before=examined,
+                    reserved_before=reserved,
+                )
+            )
             examined += len(member.data)
-            findings.extend(inspect(member, limits=limits, examined_before=before))
+            reserved += member.reserved_bytes
     except (
         OSError,
         ValueError,
@@ -585,6 +605,8 @@ def sarif(report: dict) -> dict:
             properties["declaredBytes"] = row["declared_bytes"]
         if "limited_by" in row:
             properties["limitedBy"] = row["limited_by"]
+        if "reserved_bytes" in row:
+            properties["reservedBytes"] = row["reserved_bytes"]
         if "source_pointer" in row:
             properties["sourcePointer"] = row["source_pointer"]
         if "json_location" in row:

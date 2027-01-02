@@ -213,7 +213,11 @@ On the development branch, if Python cannot open a ZIP member because its compre
 
 For example, Python 3.12 can report `compression method 93` for `zip[0]/config/.env.production` and still detect embedded source in a Deflate-compressed `zip[1]/bundle.js.map`. To inspect the [Zstandard-compressed member](https://docs.python.org/3.14/library/zipfile.html#zipfile.ZIP_ZSTANDARD), use Python 3.14 or later with the optional [`compression.zstd` module](https://docs.python.org/3.14/library/compression.zstd.html).
 
-Look for the zero-based member index in the text error, JSON `errors` or SARIF invocation notifications to distinguish duplicate names. A decompression or CRC failure during a read still stops the audit with exit code 2. In that case, findings and byte counts cover only entries processed before the failure.
+Look for the zero-based member index in the text error, JSON `errors` or SARIF invocation notifications to distinguish duplicate names.
+
+If a member fails its CRC check during a read, the audit marks it `unexamined` and continues with later entries. A failed read may already have consumed its allowance. The finding shows how many bytes are charged to the total budget as `reserved_bytes` (SARIF `reservedBytes`). None count as examined. For example, if the first read fails after requesting 416 bytes with `--max-total-bytes 421`, the audit can examine up to 5 bytes from later entries. Coverage remains partial with exit code 2.
+
+This also applies to premature EOF and decoder errors identified as member data failures. Archive I/O errors, including indistinguishable BZIP2 errors, and malformed local headers can still stop the scan. A bounded read may end before the CRC is checked.
 
 ### Use the audit as a CI gate
 

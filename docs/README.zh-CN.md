@@ -114,7 +114,11 @@ rea-aegis audit ../demo-protected --format json   # 默认阈值下退出码 0
 
 例如，Python 3.12 可以在报告 `zip[0]/config/.env.production` 的压缩方法为 93 后，继续发现采用 Deflate 压缩的 `zip[1]/bundle.js.map` 中的嵌入源码。要检查前一项的 [Zstandard 压缩内容](https://docs.python.org/3.14/library/zipfile.html#zipfile.ZIP_ZSTANDARD)，请使用包含可选模块 [`compression.zstd`](https://docs.python.org/3.14/library/compression.zstd.html) 的 Python 3.14 或更高版本。
 
-文本错误、JSON 的 `errors` 和 SARIF 的调用通知会标出出错成员的序号，从 0 开始，可区分同名条目。读取过程中如果解压或 CRC 校验失败，审计仍会停止并返回 2，只保留出错前已处理条目的发现和字节统计。
+文本错误、JSON 的 `errors` 和 SARIF 的调用通知会标出出错成员的序号，从 0 开始，可区分同名条目。
+
+如果读取时 CRC 校验失败，审计会将该成员标为 `unexamined`，继续检查后续成员。由于读取失败前可能已用掉这次的额度，审计会从总预算扣除本次请求的字节数，在该条目的 `reserved_bytes`（SARIF 中为 `reservedBytes`）中记录，不计入已检查字节数。例如设置 `--max-total-bytes 421`，首次请求读取 416 字节后失败，后续成员合计最多还能检查 5 字节。覆盖状态为部分覆盖，退出码为 2。
+
+提前遇到文件末尾或可识别的成员解码错误也按此处理。归档读写错误、无法与其区分的 BZIP2 错误以及损坏的本地文件头仍可能使扫描停止。受预算限制的读取可能在校验 CRC 前结束。
 
 可参考 [CI 审计示例](../README.md#use-the-audit-as-a-ci-gate)，在保留 JSON 报告的同时把退出码传给 CI。
 

@@ -1070,6 +1070,79 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(unread["declaredBytes"], len(config))
                     self.assertNotIn("limitedBy", unread)
 
+    def test_bad_zip_crc_preserves_later_map_within_budget_in_all_reports(self):
+        path = self.root / "release.zip"
+        config = b"-----BEGIN PRIVATE KEY-----"
+        mapping = b'{"version":3,"mappings":"","sourcesContent":["syntheticSource"]}'
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("config/.env", config)
+            archive.writestr("app.js.map", mapping)
+        # Change the first entry's recorded CRC without disturbing either stream.
+        data = bytearray(path.read_bytes())
+        data[data.index(b"PK\x01\x02") + 16] ^= 1
+        path.write_bytes(data)
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.testzip(), "config/.env")
+            self.assertEqual(archive.read("app.js.map"), mapping)
+
+        for fmt in ("text", "json", "sarif"):
+            with self.subTest(fmt=fmt):
+                result = self.cli(
+                    "audit",
+                    path,
+                    "--format",
+                    fmt,
+                    "--max-total-bytes",
+                    len(config) + len(mapping),
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertNotIn("syntheticSource", result.stdout)
+                self.assertNotIn("BEGIN PRIVATE KEY", result.stdout)
+                self.assertIn("zip[0]/config/.env", result.stdout)
+                if fmt == "text":
+                    self.assertIn("environment-file", result.stdout)
+                    self.assertIn("embedded-source", result.stdout)
+                    self.assertNotIn("private-key", result.stdout)
+                    self.assertIn("coverage=partial", result.stdout)
+                    self.assertIn(f"Reserved {len(config)} bytes", result.stdout)
+                    self.assertIn("zip[1]/app.js.map", result.stdout)
+                elif fmt == "json":
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["members"], 2)
+                    self.assertEqual(
+                        report["declared_bytes"], len(config) + len(mapping)
+                    )
+                    self.assertEqual(report["examined_bytes"], len(mapping))
+                    self.assertEqual(
+                        [row["rule"] for row in report["findings"]],
+                        [
+                            "unexamined",
+                            "environment-file",
+                            "source-map",
+                            "embedded-source",
+                        ],
+                    )
+                    self.assertEqual(
+                        report["findings"][0]["reserved_bytes"], len(config)
+                    )
+                    self.assertEqual(
+                        report["findings"][-1]["path"], "zip[1]/app.js.map"
+                    )
+                else:
+                    run = json.loads(result.stdout)["runs"][0]
+                    rows = {r["ruleId"]: r for r in run["results"]}
+                    self.assertIn("environment-file", rows)
+                    self.assertNotIn("private-key", rows)
+                    self.assertTrue(
+                        rows["embedded-source"]["properties"]["meetsThreshold"]
+                    )
+                    self.assertEqual(
+                        rows["unexamined"]["properties"]["reservedBytes"], len(config)
+                    )
+                    self.assertEqual(run["properties"]["examinedBytes"], len(mapping))
+                    self.assertFalse(run["invocations"][0]["executionSuccessful"])
+
     @unittest.skipUnless(hasattr(zipfile, "ZIP_ZSTANDARD"), "ZIP Zstandard support")
     def test_damaged_zstandard_member_keeps_earlier_findings_in_all_reports(self):
         try:
@@ -1109,8 +1182,12 @@ class CliTests(unittest.TestCase):
                 elif fmt == "json":
                     report = json.loads(result.stdout)
                     self.assertEqual(report["coverage"], "partial")
-                    self.assertEqual(report["members"], 1)
+                    self.assertEqual(report["members"], 2)
                     self.assertEqual(report["examined_bytes"], len(config))
+                    self.assertEqual(
+                        report["findings"][-1]["reserved_bytes"],
+                        len(b"console.log(42)"),
+                    )
                     self.assertIn("zip[1]/app.js", report["errors"][0])
                 else:
                     run = json.loads(result.stdout)["runs"][0]
