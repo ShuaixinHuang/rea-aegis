@@ -204,3 +204,5 @@ rea-aegis run-native ./protected/app.aegis --key-file ../operator/master.key -- 
 新生成的客户端会按 UTF-8 字节数检查完整 JSON 请求体，包含 `nonce`、字段名和转义字符。上限为 8,192 字节。例如，传入 `"界".repeat(3000)` 时，请求体共 9,055 字节。客户端在发送前抛出 `RangeError`，可查看 `error.requestBytes` 和 `error.maxRequestBytes`。请求未发出，因此没有 HTTP 状态码。已有客户端需要重新生成，详见[请求大小说明](protection.md#checking-request-size)。
 
 开发分支的 `gateway-client` 新生成的客户端会在 HTTP 响应错误中提供 `error.status`。例如，网关返回空的 503 响应时可以直接判断状态码。成功响应必须包含 JSON 字段 `result`，其值可以是 `null`、`false` 或 `0`。网络中断或超时仍可能没有状态码。已有客户端需要重新生成到新文件，详见[响应处理说明](protection.md#handling-client-responses)。
+
+如果 Python 处理函数返回 `10**400`，Node 会将这个整数解析为 `Infinity`，再次写入 JSON 时变成 `null`。新生成的客户端发现成功响应的 `result` 中有非有限数值时，会抛出带 `status` 的 `RangeError`，即使该值嵌套在数组或对象中也是如此。此时 HTTP 状态码可能为 200。有限数值仍可能损失精度，需要精确保留的大整数标识符可由处理函数以十进制字符串返回。
