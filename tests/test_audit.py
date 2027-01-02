@@ -84,8 +84,64 @@ class AuditTests(unittest.TestCase):
                 path.write_bytes(
                     b")]}' extra" + ending + b"{" + ending + b'  "version": !}'
                 )
-                (row,) = audit(path)["findings"]
+                report = audit(path)
+                (row,) = report["findings"]
                 self.assertEqual(row["json_location"], {"line": 3, "column": 14})
+                (result,) = sarif(report)["runs"][0]["results"]
+                self.assertEqual(
+                    result["locations"][0]["physicalLocation"]["region"],
+                    {"startLine": 3, "startColumn": 14, "endColumn": 14},
+                )
+
+    def test_sarif_json_point_counts_code_points_and_preserves_byte_offsets(self):
+        path = self.root / "release.zip"
+        text = '{"x":"-----BEGIN PRIVATE KEY-----",\r\n"🚀": !}'
+        for encoding in ("utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("app #1.js.map", text.encode(encoding))
+                run = sarif(audit(path))["runs"][0]
+                self.assertEqual(run["columnKind"], "unicodeCodePoints")
+                locations = {
+                    r["ruleId"]: r["locations"][0]["physicalLocation"]
+                    for r in run["results"]
+                }
+                point = locations["unexamined"]
+                self.assertEqual(
+                    point["artifactLocation"]["uri"], "zip%5B0%5D/app%20%231.js.map"
+                )
+                self.assertEqual(
+                    point["region"], {"startLine": 2, "startColumn": 6, "endColumn": 6}
+                )
+                self.assertEqual(
+                    locations["private-key"]["region"],
+                    {"byteOffset": len('{"x":"'.encode(encoding)), "byteLength": 1},
+                )
+                self.assertNotIn("BEGIN PRIVATE KEY", json.dumps(run))
+
+    def test_sarif_json_point_at_eof_uses_last_physical_line(self):
+        path = self.root / "app.map"
+        for data, parser, physical in (
+            (b"", (1, 1), (1, 1)),
+            (b"{", (1, 2), (1, 2)),
+            (b"{\n", (2, 1), (1, 3)),
+            (b"{\r  \r", (3, 1), (2, 4)),
+            (b"{\r\n\r\n", (3, 1), (2, 3)),
+            (b")]}'\r\n", (2, 1), (1, 7)),
+            (b"{\n!\n", (2, 1), (2, 1)),
+        ):
+            with self.subTest(data=data):
+                path.write_bytes(data)
+                (result,) = sarif(audit(path))["runs"][0]["results"]
+                self.assertEqual(
+                    result["properties"]["jsonLocation"],
+                    {"line": parser[0], "column": parser[1]},
+                )
+                line, col = physical
+                self.assertEqual(
+                    result["locations"][0]["physicalLocation"]["region"],
+                    {"startLine": line, "startColumn": col, "endColumn": col},
+                )
 
     def test_partial_reads_and_non_syntax_errors_have_no_json_position(self):
         path = self.root / "bundle.js.map"
@@ -96,6 +152,8 @@ class AuditTests(unittest.TestCase):
         for row in report["findings"]:
             self.assertNotIn("json_location", row)
             self.assertNotIn("Invalid JSON", row["message"])
+        for result in sarif(report)["runs"][0]["results"]:
+            self.assertNotIn("region", result["locations"][0]["physicalLocation"])
         for data in (b'{"version":2}', b'{"a":1,"a":2}', b"\xff"):
             with self.subTest(data=data):
                 path.write_bytes(data)

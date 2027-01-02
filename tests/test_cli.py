@@ -90,9 +90,14 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(row["rule"], "unexamined")
                     self.assertEqual(row["json_location"], location)
                 if fmt == "sarif":
-                    (row,) = json.loads(result.stdout)["runs"][0]["results"]
+                    run = json.loads(result.stdout)["runs"][0]
+                    self.assertEqual(run["columnKind"], "unicodeCodePoints")
+                    (row,) = run["results"]
                     self.assertEqual(row["properties"]["jsonLocation"], location)
-                    self.assertNotIn("region", row["locations"][0]["physicalLocation"])
+                    self.assertEqual(
+                        row["locations"][0]["physicalLocation"]["region"],
+                        {"startLine": 4, "startColumn": 8, "endColumn": 8},
+                    )
 
         for options in (("--dry-run",), ()):
             with self.subTest(options=options):
