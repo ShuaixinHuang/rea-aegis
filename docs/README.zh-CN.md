@@ -43,6 +43,8 @@ rea-aegis verify ./protected --receipt-sha256 从可信外部位置记录的摘�
 
 开发分支会提示独立 `.map` 文件中的 JSON 语法错误位置，例如 `Invalid JSON at line 4, column 8.`。行号和字符列号从 1 开始，提示不包含源码。`audit` 将位置写入 `unexamined` 条目的 `json_location`，SARIF 中对应 `properties.jsonLocation`。如果文件只读了一部分，或 JSON 语法正确但映射结构不受支持，则不标注语法错误位置。
 
+SARIF 查看器可通过 `physicalLocation.region` 定位语法错误，列号按 Unicode 码点计算。如果解析器在换行后立即遇到文件末尾，`json_location` 指向下一行第 1 列。此时审计 JSON 还会提供 `json_eof_position`，对应 SARIF 在最后一个物理行的换行符之后标注的位置。
+
 运行 `harden --remove-source-maps` 或加上 `--dry-run` 时，可在标准错误流的 JSON 中查看相对路径 `path`、行号 `json_location.line` 和列号 `json_location.column`。
 
 在开发分支中，`harden --remove-source-maps` 对单个映射文件的默认解析上限为 2 MiB。[webpack 生成的映射](https://webpack.js.org/configuration/devtool/)包含原始源码时可能超过这个上限。预览和复制都会在计算文件摘要前，先按目录清单检查待识别的映射文件。用 `--omit` 明确排除的文件不参与这项检查。

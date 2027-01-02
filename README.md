@@ -119,6 +119,8 @@ On the development branch, if a separate `.map` file contains a JSON syntax erro
 
 `audit` records the position on the `unexamined` finding in `json_location` (SARIF `properties.jsonLocation`). A partial read can end mid-value, so only fully read files get a position. For `harden --remove-source-maps`, including `--dry-run`, check `path`, `json_location.line` and `json_location.column` in the JSON on stderr. A well-formed JSON file with an unsupported map structure has no syntax position.
 
+SARIF viewers can use `physicalLocation.region` to jump to the error. Columns count Unicode code points. If the parser reaches EOF immediately after a newline, `json_location` points to column 1 of the next line. The audit JSON also gives `json_eof_position` for the equivalent SARIF position just past the line terminator on the last physical line.
+
 The input is unchanged. Kept files retain their exact bytes, empty directories are preserved, and POSIX executable bits are checked. `audit` and `harden` operate on file bytes. `run-native` explicitly executes an authenticated ELF payload; `gateway-serve` runs your selected server-side handler. Symlinks and special files are refused during hardening and verification.
 
 ### Previewing a hardened copy

@@ -123,8 +123,10 @@ def source_map(
     *,
     allow_http_prefix: bool = False,
     syntax_location: dict[str, int] | None = None,
+    eof_position: dict[str, int] | None = None,
 ) -> dict | None:
     """Optionally record a JSON syntax position without retaining the document."""
+    prefix_size = 0
     try:
         if allow_http_prefix and data.startswith(b")]}'"):
             # ECMA-426 FetchSourceMap leaves the first CR or LF as whitespace
@@ -132,7 +134,8 @@ def source_map(
             newline = re.search(rb"[\r\n]", data)
             if newline is None:
                 return None
-            value = parse_json(data[newline.start() :].decode("utf-8"))
+            prefix_size = newline.start()
+            value = parse_json(data[prefix_size:].decode("utf-8"))
         else:
             value = parse_json(data)
     except json.JSONDecodeError as error:
@@ -145,6 +148,20 @@ def source_map(
                 line=error.lineno + lone_cr,
                 column=min(error.colno, pos - doc.rfind("\r", 0, pos)),
             )
+            if (
+                eof_position is not None
+                and pos == len(doc)
+                and doc.endswith(("\r", "\n"))
+            ):
+                # SARIF 2.1 §3.30.2 example 8 places EOF after the terminator
+                # on the last physical line. Keep the parser position intact.
+                end = pos - (2 if doc.endswith("\r\n") else 1)
+                start = max(doc.rfind("\r", 0, end), doc.rfind("\n", 0, end)) + 1
+                column = pos - start + 1
+                if start == 0 and prefix_size:
+                    # A prefix-only file still has the original first line.
+                    column += len(data[:prefix_size].decode("utf-8", errors="replace"))
+                eof_position.update(line=syntax_location["line"] - 1, column=column)
         return None
     except (ValueError, UnicodeError, RecursionError):
         return None
@@ -342,10 +359,12 @@ def inspect(
     if name.endswith(".map"):
         # The end of a budget-limited read can look like a syntax error.
         location = {}
+        eof_position = {}
         parsed = source_map(
             member.data,
             allow_http_prefix=True,
             syntax_location=location if read == member.size else None,
+            eof_position=eof_position,
         )
         if parsed is not None:
             # JSON escapes can hide a marker or change its word boundaries.
@@ -370,6 +389,8 @@ def inspect(
                 f"Invalid JSON at line {location['line']}, column {location['column']}.",
             )
             row["json_location"] = location
+            if eof_position:
+                row["json_eof_position"] = eof_position
         else:
             add(
                 "unexamined",
@@ -572,6 +593,23 @@ def sarif(report: dict) -> dict:
             properties["embeddedSourceCount"] = row["embedded_source_count"]
         return properties
 
+    def physical_location(row: dict) -> dict:
+        location = {
+            "artifactLocation": {
+                "uri": quote(row["path"], safe="/", errors="surrogateescape")
+            }
+        }
+        if "byte_offset" in row:
+            location["region"] = {"byteOffset": row["byte_offset"], "byteLength": 1}
+        elif "json_location" in row:
+            point = row.get("json_eof_position", row["json_location"])
+            location["region"] = {
+                "startLine": point["line"],
+                "startColumn": point["column"],
+                "endColumn": point["column"],
+            }
+        return location
+
     return {
         "version": "2.1.0",
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -592,6 +630,7 @@ def sarif(report: dict) -> dict:
                         ],
                     }
                 },
+                "columnKind": "unicodeCodePoints",
                 "invocations": [invocation],
                 "properties": {
                     "coverage": report["coverage"],
@@ -608,29 +647,7 @@ def sarif(report: dict) -> dict:
                         "level": levels[row["severity"]],
                         "properties": result_properties(row),
                         "message": {"text": row["message"]},
-                        "locations": [
-                            {
-                                "physicalLocation": {
-                                    "artifactLocation": {
-                                        "uri": quote(
-                                            row["path"],
-                                            safe="/",
-                                            errors="surrogateescape",
-                                        )
-                                    },
-                                    **(
-                                        {
-                                            "region": {
-                                                "byteOffset": row["byte_offset"],
-                                                "byteLength": 1,
-                                            }
-                                        }
-                                        if "byte_offset" in row
-                                        else {}
-                                    ),
-                                }
-                            }
-                        ],
+                        "locations": [{"physicalLocation": physical_location(row)}],
                     }
                     for row in report["findings"]
                 ],
