@@ -91,15 +91,22 @@ if a Python function, bound method or ordinary Python `__call__` cannot accept
 that call. Optional parameters and `*args` are supported. The argument check
 skips `functools.partial` and callables without an inspectable Python function.
 
-If loading the `.py` module or looking up the function raises `SyntaxError` or
-`ImportError` (including subclasses), the command also exits with code 2
-before opening the listener. Check `handler_error.type` in the stderr JSON.
+If executing the `.py` module or looking up the function raises an ordinary
+Python exception, the command exits with code 2 before opening the listener.
+Check `handler_error.type` in the stderr JSON.
 For syntax errors, `file` (basename), `line` and `column` locate the problem
 when Python supplies them. For import errors, `module` identifies the import
 when Python reports a valid dotted name. An existing module can also fail to
 export a requested name.
-The CLI omits the traceback, source line and exception message. Code in the
-handler and its dependencies can still print directly to the console.
+
+For other initialization errors, look for the handler's basename in `file`
+and the innermost line in that file in `line`, when available. For example,
+if `rate = int(os.environ["RATE"])` fails at startup, a `KeyError` points to
+a missing setting and a `ValueError` can indicate an invalid integer. The CLI
+omits the traceback, source line and exception message, so the invalid value
+stays out of this diagnostic. Code in the handler and its dependencies can
+still print directly to the console. Explicit exits and keyboard interrupts
+retain their usual behavior.
 
 Issue a capability with `gateway-token`. Its audience, subject, issue time and expiry
 are authenticated; TTL is 1–3600 seconds. Pass it to the generated client:

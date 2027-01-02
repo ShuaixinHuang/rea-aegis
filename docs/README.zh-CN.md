@@ -195,7 +195,9 @@ rea-aegis run-native ./protected/app.aegis --key-file ../operator/master.key -- 
 
 网关同步调用 `evaluate(request)`，并将返回值序列化为 JSON。若选用了 `async def` 或包含 `yield` 的函数，网关拿到的是协程或生成器对象，请求会返回 HTTP 500。开发分支会在监听前根据可用的 [Python 代码标志](https://docs.python.org/3/library/inspect.html#code-objects-bit-flags)识别这些函数，在标准错误流的 JSON 中指出名称和类型，并返回退出码 2。请用同步函数返回最终结果。网关启动时不会试调用处理函数，如果同步函数在执行时返回了无法序列化的值，仍会在请求阶段报错。
 
-加载 `.py` 模块或查找函数时遇到 `SyntaxError` 或 `ImportError`（含子类），命令也会在监听端口前以退出码 2 结束。标准错误流中的 JSON 用 `handler_error.type` 标明错误类型。根据 Python 提供的信息，语法错误可附带文件名、行号和列号（`file`、`line`、`column`），导入错误可附带符合 Python 标识符规则的模块名（`module`）。命令会省略回溯、源码行和异常原文。处理模块及其依赖自行打印的内容仍会显示。
+执行 `.py` 模块或查找函数时遇到普通 Python 异常，命令会在监听端口前以退出码 2 结束。标准错误流中的 JSON 用 `handler_error.type` 标明错误类型。根据 Python 提供的信息，语法错误可附带文件名、行号和列号（`file`、`line`、`column`），导入错误可附带符合 Python 标识符规则的模块名（`module`）。
+
+遇到其他初始化错误时，可查看 `file` 中的处理模块文件名和 `line` 中可用的最内层调用行号。例如，启动时执行 `rate = int(os.environ["RATE"])`，缺少变量会报 `KeyError`，值无法转换成整数会报 `ValueError`。命令省略回溯、源码行和异常原文，避免在这条诊断中打印配置值。处理模块及其依赖自行打印的内容仍会显示。显式退出和键盘中断的行为不变。
 
 开发分支的 `gateway-client` 新生成的客户端遇到 `NaN`、`Infinity` 或 `-Infinity` 时会在发送前抛出 `TypeError`，避免这些数值被静默转换成 `null`。显式传入的 `null` 仍然有效。已有客户端需要重新生成，因为服务端无法还原已经转换成 `null` 的数值。若请求中的 `1e400` 等数字在解析时溢出为无穷大，服务端会在调用业务函数前返回 HTTP 400。详见[数值输入说明](protection.md#checking-numeric-inputs)。
 

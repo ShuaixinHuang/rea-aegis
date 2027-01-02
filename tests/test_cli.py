@@ -2131,6 +2131,52 @@ await assert.rejects(evaluate(1, "fixture"), error => error === failure);
                 self.assertEqual(details["handler_error"], expected)
                 self.assertNotIn("private-value", result.stderr)
 
+    def test_gateway_serve_reports_handler_initialization_without_private_values(self):
+        key = self.root / "master.key"
+        self.assertEqual(self.cli("keygen", key).returncode, 0)
+        cases = [
+            (
+                'import os\nrate = os.environ["REA_TEST_MISSING"]  # private-source',
+                "KeyError",
+                2,
+            ),
+            (
+                'import os\ndef rate():\n    return int(os.environ["REA_TEST_RATE"])\nvalue = rate()',
+                "ValueError",
+                3,
+            ),
+            (
+                'def __getattr__(name):\n    raise TypeError("private-message")',
+                "TypeError",
+                2,
+            ),
+        ]
+        with patch.dict(os.environ, REA_TEST_RATE="private-value"):
+            os.environ.pop("REA_TEST_MISSING", None)
+            for i, (source, kind, line) in enumerate(cases):
+                with self.subTest(kind=kind):
+                    handler = self.root / f"policy_{i}.py"
+                    handler.write_text(source + "\n", encoding="utf-8")
+                    result = self.cli(
+                        "gateway-serve",
+                        "--key-file",
+                        key,
+                        "--handler",
+                        f"{handler}:evaluate",
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    details = json.loads(result.stderr)
+                    self.assertIs(details["ok"], False)
+                    self.assertIn("evaluate", details["error"])
+                    self.assertEqual(
+                        details["handler_error"],
+                        {"type": kind, "file": handler.name, "line": line},
+                    )
+                    self.assertNotIn("private-", result.stderr)
+                    self.assertNotIn("REA_TEST", result.stderr)
+                    self.assertNotIn(str(self.root), details["error"])
+
     def test_operator_key_capability_and_client_cli_workflow(self):
         from rea_aegis.gateway import verify_token
         from rea_aegis.protect import read_key
