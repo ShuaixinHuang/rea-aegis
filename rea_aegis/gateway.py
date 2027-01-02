@@ -290,6 +290,23 @@ function checkNumber(value) {
   return item;
 }
 
+function checkedResult(result, status) {
+  // Valid JSON numbers can overflow when decoded as JavaScript numbers.
+  // Walk only the result, without recursion or another serialization.
+  const pending = [result];
+  while (pending.length) {
+    const value = pending.pop();
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      const message = `Gateway result contains a non-finite number (HTTP ${status})`;
+      throw Object.assign(new RangeError(message), {status});
+    }
+    if (value !== null && typeof value === "object") {
+      for (const child of Object.values(value)) pending.push(child);
+    }
+  }
+  return result;
+}
+
 export async function evaluate(input, token = process.env.REA_AEGIS_TOKEN) {
   if (!token) throw new Error("A short-lived capability token is required");
   const request = {nonce: randomBytes(16).toString("hex"), input};
@@ -319,7 +336,7 @@ export async function evaluate(input, token = process.env.REA_AEGIS_TOKEN) {
     if (!(error instanceof SyntaxError)) throw error;
   }
   const {ok, status} = response;
-  if (ok && body && Object.hasOwn(body, "result")) return body.result;
+  if (ok && body && Object.hasOwn(body, "result")) return checkedResult(body.result, status);
 
   const summary = ok ? "Invalid gateway response" : "Gateway request failed";
   const message = !ok && typeof body?.error === "string" && body.error.trim()

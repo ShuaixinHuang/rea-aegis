@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject gateway results that overflow to infinity during JSON decoding in newly generated Node clients. The `RangeError` preserves the successful HTTP status and omits the response contents.
 - Report gateway handler initialization and lookup exceptions as JSON on stderr with exit code 2. For errors such as invalid configuration values, show the exception type and the handler file and line when available. Omit the traceback and exception message.
 - Continue auditing later ZIP entries when Python cannot open a member due to an unsupported compression method or a missing codec. Report the skipped entry and compression method, check its filename and keep partial coverage with exit code 2.
 - Check source map sizes before hashing input files in `harden` and its dry run. Report the number over budget, the largest candidate and up to ten paths with byte counts.

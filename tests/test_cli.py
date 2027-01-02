@@ -1961,6 +1961,48 @@ assert.equal(calls, 1);
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js required for the ESM client")
+    def test_gateway_client_rejects_overflow_in_successful_json_results(self):
+        exported = self.cli(
+            "gateway-client",
+            "http://127.0.0.1:8765/v1/evaluate",
+            self.root / "client.mjs",
+        )
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        # Parse the wire text directly. JSON.stringify would replace infinity with null.
+        program = """
+import assert from "node:assert/strict";
+import {evaluate} from "./client.mjs";
+
+const huge = "1" + "0".repeat(400);
+for (const result of ["1e400", "-1e400", huge, `{"readings":[1,{"private":-${huge}}]}`]) {
+  globalThis.fetch = async () => new Response(`{"result":${result}}`, {status: 200});
+  await assert.rejects(evaluate(1, "fixture"), {
+    name: "RangeError", status: 200,
+    message: "Gateway result contains a non-finite number (HTTP 200)"
+  });
+}
+const valid = {items: [Number.MAX_VALUE, -1e308, null, "1e400", "Infinity"]};
+globalThis.fetch = async () => new Response(`{"result":${JSON.stringify(valid)},"extra":1e400}`);
+assert.deepEqual(await evaluate(1, "fixture"), valid);
+const deep = "[".repeat(10000) + "1e400" + "]".repeat(10000);
+globalThis.fetch = async () => new Response(`{"result":${deep}}`, {status: 201});
+await assert.rejects(evaluate(1, "fixture"), {
+  name: "RangeError", status: 201,
+  message: "Gateway result contains a non-finite number (HTTP 201)"
+});
+globalThis.fetch = async () => new Response('{"result":1e400,"error":"Busy"}', {status: 503});
+await assert.rejects(evaluate(1, "fixture"), {name: "Error", status: 503, message: "Busy"});
+"""
+        result = subprocess.run(
+            [shutil.which("node"), "--input-type=module", "-e", program],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for the ESM client")
     def test_gateway_client_distinguishes_http_errors_and_missing_results(self):
         exported = self.cli(
             "gateway-client",

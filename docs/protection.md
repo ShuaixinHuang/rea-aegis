@@ -166,6 +166,14 @@ with a JSON `result` field. Values such as `null`, `false` and `0` are valid.
 A missing field or invalid JSON on a successful response rejects the call with
 an error like `Invalid gateway response (HTTP 200)`.
 
+A Python handler can return an integer such as `10**400` that exceeds the
+[numeric range](https://www.rfc-editor.org/rfc/rfc8259#section-6) of JavaScript
+numbers. Node decodes it as `Infinity`, which becomes `null` when serialized
+again. Newly generated clients reject a non-finite number anywhere in a
+successful `result` with a `RangeError`. The error carries the HTTP status,
+which can be 200. Finite numbers can still lose precision. Return a decimal
+string for a large identifier that must round-trip exactly.
+
 For an HTTP error, read `error.status` to distinguish a busy gateway (503)
 from a proxy failure such as 502. The client keeps the gateway's nonempty
 JSON `error` message. For an empty response or an HTML error page it uses a
