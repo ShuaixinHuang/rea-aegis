@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Continue auditing later ZIP entries after a member CRC or decoder failure. Report the failed read's budget reservation separately from examined bytes and retain partial coverage with exit code 2.
 - Point SARIF viewers to JSON syntax errors in fully read standalone source maps. Use Unicode code point columns and keep the original parser coordinates in `properties.jsonLocation`.
 - Reject gateway results that overflow to infinity during JSON decoding in newly generated Node clients. The `RangeError` preserves the successful HTTP status and omits the response contents.
 - Report gateway handler initialization and lookup exceptions as JSON on stderr with exit code 2. For errors such as invalid configuration values, show the exception type and the handler file and line when available. Omit the traceback and exception message.
