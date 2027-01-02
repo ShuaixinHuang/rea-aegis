@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import py_compile
 import secrets
 import shutil
 import socket
@@ -112,6 +113,48 @@ class GatewayTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 serve(root / "missing.key", f"{handler}:evaluate", 8765)
             self.assertFalse(marker.exists())
+
+    def test_handler_restart_reads_current_source_despite_matching_cache_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key, handler = root / "master.key", root / "policy.py"
+            keygen(key)
+            original = b"def evaluate(qty):\n    return qty * 10\n"
+            handler.write_bytes(original)
+            stamp = handler.stat().st_mtime_ns
+            cache = Path(
+                py_compile.compile(
+                    str(handler),
+                    doraise=True,
+                    invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+                )
+            )
+            cached = cache.read_bytes()
+            for price in (12, 14):
+                with (
+                    self.subTest(price=price),
+                    patch("rea_aegis.gateway.GatewayServer") as start,
+                ):
+                    handler.write_bytes(original.replace(b"10", str(price).encode()))
+                    os.utime(handler, ns=(stamp, stamp))
+                    serve(key, f"{handler}:evaluate", 8765)
+                    evaluate = start.call_args.args[2]
+                    self.assertEqual(evaluate(3), 3 * price)
+                    self.assertNotIn(evaluate.__module__, sys.modules)
+                    self.assertEqual(cache.read_bytes(), cached)
+
+    def test_source_handler_honors_encoding_without_creating_bytecode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            key, handler = root / "master.key", root / "policy.py"
+            keygen(key)
+            handler.write_bytes(
+                b'# coding: latin-1\ndef evaluate(value): return "caf\xe9"\n'
+            )
+            with patch("rea_aegis.gateway.GatewayServer") as start:
+                serve(key, f"{handler}:evaluate", 8765)
+                self.assertEqual(start.call_args.args[2](None), "café")
+            self.assertFalse((root / "__pycache__").exists())
 
     def test_handler_dataclass_resolves_annotations_while_serving(self):
         with tempfile.TemporaryDirectory() as directory:
